@@ -608,6 +608,28 @@ function renderFooter() {
   }
 }
 
+function renderContactContent() {
+  const website = savedContent.website
+  const contactForm = document.querySelector<HTMLElement>('#contact-form')
+  const formNote = contactForm?.querySelector<HTMLElement>('.form-note')
+  if (formNote) formNote.textContent = website.formNote
+
+  document.querySelectorAll<HTMLElement>('label[for="contact-name"]').forEach((label) => {
+    label.textContent = website.formNameLabel
+  })
+  document.querySelectorAll<HTMLElement>('label[for="contact-email"]').forEach((label) => {
+    label.textContent = website.formEmailLabel
+  })
+  document.querySelectorAll<HTMLElement>('label[for="contact-message"]').forEach((label) => {
+    label.textContent = website.formMessageLabel
+  })
+  const submit = contactForm?.querySelector<HTMLButtonElement>('.form-submit')
+  if (submit) submit.innerHTML = `${escapeHtml(website.formSubmitLabel)} ${arrowIcon()}`
+  const formHeading = contactForm?.querySelectorAll<HTMLElement>('.form-heading span')
+  if (formHeading?.[0]) formHeading[0].textContent = website.formHeading
+  if (formHeading?.[1]) formHeading[1].textContent = website.formDuration
+}
+
 function renderCaseStudy() {
   renderPublicNavigation()
   const slug = decodeURIComponent(location.pathname.split('/')[2] ?? '')
@@ -930,6 +952,8 @@ async function initializeSupabase(sessionOverride?: { user: { id: string } } | n
 function renderForCurrentRoute() {
   if (location.pathname === '/') renderPublicHome()
   else if (location.pathname.startsWith('/work/')) renderCaseStudy()
+  renderFooter()
+  renderContactContent()
 }
 
 if (app) {
