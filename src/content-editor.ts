@@ -312,14 +312,21 @@ function saveContent() {
 async function saveRemoteContent() {
   if (!supabase) return
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return
+  if (!user) {
+    toast('Your session expired. Sign in again to publish changes.')
+    return
+  }
   const { error } = await supabase.from('site_content').upsert({
     id: 'default',
     payload: savedContent,
     updated_at: new Date().toISOString(),
     updated_by: user.id,
   })
-  if (error) toast('Could not sync this change to Supabase.')
+  if (error) {
+    toast(`Could not publish this change: ${error.message}`)
+    return
+  }
+  toast('Changes published to the live website.')
 }
 
 async function loadRemoteContent() {
@@ -710,7 +717,7 @@ function renderPortfolioAdmin() {
     ].filter(Boolean).join('')
     return `<article class="portfolio-admin-item"><div class="portfolio-admin-thumb">${preview ? `<img src="${escapeHtml(preview)}" alt="">` : '<span>OSEDEV</span>'}</div><div class="portfolio-admin-info"><div class="portfolio-admin-title"><div><span class="eyebrow">${escapeHtml(project.kind)}</span><h2>${escapeHtml(project.name)}</h2></div><span class="status-pill ${project.published ? 'progress' : 'planning'}"><i></i>${project.published ? 'Published' : 'Draft'}</span></div><p>${escapeHtml(project.services || 'No services added')}</p><div class="portfolio-admin-links"><a href="/work/${encodeURIComponent(project.slug)}" data-preview-project="${escapeHtml(project.slug)}">Preview case study ${arrowIcon()}</a>${externalLinks}</div></div><div class="portfolio-admin-actions"><button class="quiet-button" data-edit-project="${escapeHtml(project.slug)}">Edit</button><button class="quiet-button" data-toggle-project="${escapeHtml(project.slug)}">${project.published ? 'Unpublish' : 'Publish'}</button><button class="quiet-button danger-button" data-delete-project="${escapeHtml(project.slug)}">Delete</button></div></article>`
   }).join('')
-  host.innerHTML = `<div class="admin-page-title"><div><span class="eyebrow">WEBSITE / PORTFOLIO</span><h1>Your work</h1><p>Add projects, case studies, and links to work you’ve done.</p></div><button class="button button-admin" data-editor-action="new-project"><span aria-hidden="true">＋</span> Add work</button></div><div class="editor-storage-note"><span class="secure-dot"></span> Changes save in this browser. They are not published to a live website yet.</div><section class="portfolio-admin-list">${rows || '<div class="editor-empty"><h2>No projects yet.</h2><p>Add your first project to start building the portfolio.</p></div>'}</section><footer class="admin-footer"><span>PORTFOLIO / ${savedContent.projects.length} PROJECTS</span><a href="/" data-editor-home>Preview website ${arrowIcon()}</a></footer>${projectEditorDialog()}`
+  host.innerHTML = `<div class="admin-page-title"><div><span class="eyebrow">WEBSITE / PORTFOLIO</span><h1>Your work</h1><p>Add projects, case studies, and links to work you’ve done.</p></div><button class="button button-admin" data-editor-action="new-project"><span aria-hidden="true">＋</span> Add work</button></div><div class="editor-storage-note"><span class="secure-dot"></span> Changes are saved to the live website.</div><section class="portfolio-admin-list">${rows || '<div class="editor-empty"><h2>No projects yet.</h2><p>Add your first project to start building the portfolio.</p></div>'}</section><footer class="admin-footer"><span>PORTFOLIO / ${savedContent.projects.length} PROJECTS</span><a href="/" data-editor-home>Preview website ${arrowIcon()}</a></footer>${projectEditorDialog()}`
 }
 
 function editorInput(name: string, label: string, value: string, type = 'text', wide = false) {
@@ -741,7 +748,7 @@ function websiteEditorForm() {
     editorGroup('09', 'Case-study pages', `<div class="editor-form-grid">${editorInput('caseTypeLabel', 'Case-study eyebrow', website.caseTypeLabel)}${editorInput('caseCoverLabel', 'Cover image caption', website.caseCoverLabel)}${editorInput('caseBackLabel', 'Back link label', website.caseBackLabel)}${editorInput('caseLiveLabel', 'Live link label', website.caseLiveLabel)}${editorInput('caseDemoLabel', 'Demo link label', website.caseDemoLabel)}${editorInput('caseBriefLabel', 'Brief section label', website.caseBriefLabel)}${editorTextarea('caseBriefTitle', 'Brief heading first line', website.caseBriefTitle)}${editorTextarea('caseBriefHighlight', 'Brief heading second line', website.caseBriefHighlight)}${editorInput('caseApproachLabel', 'Approach label', website.caseApproachLabel)}${editorTextarea('caseApproachTitle', 'Approach heading first line', website.caseApproachTitle)}${editorTextarea('caseApproachHighlight', 'Approach heading second line', website.caseApproachHighlight)}${editorInput('caseSolutionLabel', 'Solution label', website.caseSolutionLabel)}${editorTextarea('caseSolutionTitle', 'Solution heading first line', website.caseSolutionTitle)}${editorTextarea('caseSolutionHighlight', 'Solution heading second line', website.caseSolutionHighlight)}${editorInput('caseOutcomeLabel', 'Outcome label', website.caseOutcomeLabel)}${editorInput('caseMeta', 'Project metadata line', website.caseMeta, 'text', true)}${editorInput('caseCtaEyebrow', 'Closing section eyebrow', website.caseCtaEyebrow)}${editorTextarea('caseCtaTitle', 'Closing heading first line', website.caseCtaTitle)}${editorTextarea('caseCtaHighlight', 'Closing heading highlighted line', website.caseCtaHighlight)}${editorInput('caseCtaButton', 'Closing button', website.caseCtaButton)}</div>`),
   ].join('')
 
-  return `<div class="admin-page-title"><div><span class="eyebrow">WEBSITE / CONTENT</span><h1>Edit every section</h1><p>Update the public homepage and shared case-study content.</p></div><a class="button button-admin" href="/" data-editor-home>Preview website ${arrowIcon()}</a></div><div class="editor-storage-note"><span class="secure-dot"></span> Changes save in this browser. They are not published to a live website yet.</div><form class="website-editor-form" id="website-content-form">${groups}<div class="editor-save-row"><span>Save changes, then preview any public page.</span><button class="button button-admin" type="submit">Save all website content</button></div></form><footer class="admin-footer"><span>WEBSITE / CONTENT</span><a href="/" data-editor-home>Preview website ${arrowIcon()}</a></footer>`
+  return `<div class="admin-page-title"><div><span class="eyebrow">WEBSITE / CONTENT</span><h1>Edit every section</h1><p>Update the public homepage and shared case-study content.</p></div><a class="button button-admin" href="/" data-editor-home>Preview website ${arrowIcon()}</a></div><div class="editor-storage-note"><span class="secure-dot"></span> Changes are saved to the live website.</div><form class="website-editor-form" id="website-content-form">${groups}<div class="editor-save-row"><span>Save changes, then preview any public page.</span><button class="button button-admin" type="submit">Save all website content</button></div></form><footer class="admin-footer"><span>WEBSITE / CONTENT</span><a href="/" data-editor-home>Preview website ${arrowIcon()}</a></footer>`
 }
 
 function arrowIcon() {
@@ -975,7 +982,7 @@ if (app) {
       project.published = !project.published
       saveContent()
       renderPortfolioAdmin()
-      toast(project.published ? `${project.name} is published in this browser.` : `${project.name} is now a draft.`)
+      toast(project.published ? `${project.name} is published on the website.` : `${project.name} is now a draft.`)
     } else if (action?.dataset.deleteProject) {
       const project = savedContent.projects.find((item) => item.slug === action.dataset.deleteProject)
       if (!project || !window.confirm(`Delete “${project.name}” from this browser?`)) return
@@ -1031,7 +1038,7 @@ if (app) {
       }
       document.querySelector<HTMLDialogElement>('#portfolio-dialog')?.close()
       renderPortfolioAdmin()
-      toast(`${name} saved in this browser.`)
+      toast(`${name} saved and publishing to the website.`)
       return
     }
 
@@ -1143,7 +1150,7 @@ if (app) {
         caseCtaHighlight: read('caseCtaHighlight'),
         caseCtaButton: read('caseCtaButton'),
       }
-      if (saveContent()) toast('All website sections saved in this browser.')
+      if (saveContent()) toast('All website sections saved and publishing to the website.')
       else toast('Browser storage is unavailable. This change could not be saved.')
     }
   }, true)
