@@ -371,6 +371,28 @@ function imageUrl(value: string, width: number) {
   return ''
 }
 
+async function uploadProjectScreenshot(file: File) {
+  if (!supabase) throw new Error('Supabase is not configured.')
+  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp']
+  if (!allowedTypes.includes(file.type)) throw new Error('Choose a JPG, PNG, or WebP screenshot.')
+  if (file.size > 5 * 1024 * 1024) throw new Error('The screenshot must be smaller than 5 MB.')
+
+  const { data: { user }, error: userError } = await supabase.auth.getUser()
+  if (userError) throw userError
+  if (!user) throw new Error('Sign in again to upload a screenshot.')
+
+  const extension = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg'
+  const path = `${user.id}/projects/${crypto.randomUUID()}.${extension}`
+  const { error } = await supabase.storage.from('project-screenshots').upload(path, file, {
+    cacheControl: '3600',
+    contentType: file.type,
+    upsert: false,
+  })
+  if (error) throw error
+
+  return supabase.storage.from('project-screenshots').getPublicUrl(path).data.publicUrl
+}
+
 function slugify(value: string) {
   return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 }
@@ -725,7 +747,7 @@ function addAdminNavigation() {
 }
 
 function projectEditorDialog() {
-  return `<dialog class="content-editor-dialog" id="portfolio-dialog"><form id="portfolio-form"><div class="dialog-top"><div><span class="eyebrow">PORTFOLIO / PROJECT</span><h2 id="portfolio-dialog-title">Add work</h2></div><button class="icon-button" type="button" data-close-editor aria-label="Close dialog"><span aria-hidden="true">×</span></button></div><input type="hidden" name="originalSlug"><div class="editor-form-grid"><label>Project name<input name="name" required maxlength="80" placeholder="e.g. Aster Studio"></label><label>Page slug<input name="slug" required pattern="[a-z0-9\\-]+" placeholder="aster-studio"></label><label>Project category<input name="kind" required placeholder="Digital product"></label><label>Services / technologies<input name="services" placeholder="Product design · Web development"></label><label class="editor-span">Cover image URL or Unsplash photo ID<input name="image" placeholder="photo-... or https://..."></label><label class="editor-span">Short project introduction<input name="descriptor" required placeholder="A clearer way to..."></label><label class="editor-span">Tags <small>Separate with commas</small><input name="tags" placeholder="Strategy, UX/UI, Development"></label><label>Live website URL<input name="liveUrl" type="url" placeholder="https://example.com"></label><label>Demo / prototype URL<input name="demoUrl" type="url" placeholder="https://..."></label><label class="editor-span">Challenge<textarea name="challenge" rows="3" placeholder="What needed to change?"></textarea></label><label class="editor-span">Approach<textarea name="approach" rows="3" placeholder="How did you tackle it?"></textarea></label><label class="editor-span">Solution<textarea name="solution" rows="3" placeholder="What did you make?"></textarea></label><label class="editor-span">Outcome<textarea name="result" rows="3" placeholder="What changed as a result?"></textarea></label></div><label class="editor-checkbox"><input type="checkbox" name="published" checked> Publish this project on the website</label><div class="dialog-actions"><button class="quiet-button" type="button" data-close-editor>Cancel</button><button class="button button-admin" type="submit">Save project</button></div></form></dialog>`
+  return `<dialog class="content-editor-dialog" id="portfolio-dialog"><form id="portfolio-form"><div class="dialog-top"><div><span class="eyebrow">PORTFOLIO / PROJECT</span><h2 id="portfolio-dialog-title">Add work</h2></div><button class="icon-button" type="button" data-close-editor aria-label="Close dialog"><span aria-hidden="true">×</span></button></div><input type="hidden" name="originalSlug"><div class="editor-form-grid"><label>Project name<input name="name" required maxlength="80" placeholder="e.g. Aster Studio"></label><label>Page slug<input name="slug" required pattern="[a-z0-9\\-]+" placeholder="aster-studio"></label><label>Project category<input name="kind" required placeholder="Digital product"></label><label>Services / technologies<input name="services" placeholder="Product design · Web development"></label><div class="project-cover-picker editor-span"><label for="project-cover-file">Project screenshot <small>JPG, PNG or WebP · up to 5 MB</small></label><div class="project-cover-preview" id="project-cover-preview"><span>Choose a screenshot</span></div><input id="project-cover-file" name="coverFile" type="file" accept="image/jpeg,image/png,image/webp"><small>Uploading replaces the current screenshot. The image URL fallback below is optional.</small></div><label class="editor-span">Image URL fallback <small>Use only if you cannot upload a screenshot</small><input name="imageUrlFallback" placeholder="https://... or Unsplash photo ID"></label><label class="editor-span">Short project introduction<input name="descriptor" required placeholder="A clearer way to..."></label><label class="editor-span">Tags <small>Separate with commas</small><input name="tags" placeholder="Strategy, UX/UI, Development"></label><label>Original project URL<input name="liveUrl" type="url" placeholder="https://example.com"></label><label>Demo / prototype URL<input name="demoUrl" type="url" placeholder="https://..."></label><label class="editor-span">Challenge<textarea name="challenge" rows="3" placeholder="What needed to change?"></textarea></label><label class="editor-span">Approach<textarea name="approach" rows="3" placeholder="How did you tackle it?"></textarea></label><label class="editor-span">Solution<textarea name="solution" rows="3" placeholder="What did you make?"></textarea></label><label class="editor-span">Outcome<textarea name="result" rows="3" placeholder="What changed as a result?"></textarea></label></div><label class="editor-checkbox"><input type="checkbox" name="published" checked> Publish this project on the website</label><div class="dialog-actions"><button class="quiet-button" type="button" data-close-editor>Cancel</button><button class="button button-admin" type="submit">Save project</button></div></form></dialog>`
 }
 
 function renderPortfolioAdmin() {
@@ -801,7 +823,7 @@ function openPortfolioEditor(slug?: string) {
   fields.slug.value = project?.slug ?? ''
   fields.kind.value = project?.kind ?? ''
   fields.services.value = project?.services ?? ''
-  fields.image.value = project?.image ?? ''
+  fields.imageUrlFallback.value = project?.image ?? ''
   fields.descriptor.value = project?.descriptor ?? ''
   fields.tags.value = project?.tags.join(', ') ?? ''
   fields.liveUrl.value = project?.liveUrl ?? ''
@@ -811,6 +833,9 @@ function openPortfolioEditor(slug?: string) {
   fields.solution.value = project?.solution ?? ''
   fields.result.value = project?.result ?? ''
   ;(form.elements.namedItem('published') as HTMLInputElement).checked = project?.published ?? true
+  const preview = document.querySelector<HTMLElement>('#project-cover-preview')
+  const previewUrl = project ? imageUrl(project.image, 900) : ''
+  if (preview) preview.innerHTML = previewUrl ? `<img src="${escapeHtml(previewUrl)}" alt="Current project screenshot">` : '<span>Choose a screenshot</span>'
   dialog.showModal()
 }
 
@@ -1017,52 +1042,87 @@ if (app) {
     }
   }, true)
 
+  document.addEventListener('change', (event) => {
+    const input = event.target
+    if (!(input instanceof HTMLInputElement) || input.name !== 'coverFile') return
+    const file = input.files?.[0]
+    const preview = document.querySelector<HTMLElement>('#project-cover-preview')
+    if (!file || !preview) return
+    preview.innerHTML = `<img src="${escapeHtml(URL.createObjectURL(file))}" alt="Selected project screenshot">`
+  })
+
   document.addEventListener('submit', (event) => {
     const form = event.target
     if (!(form instanceof HTMLFormElement)) return
     if (form.id === 'portfolio-form') {
       event.preventDefault()
-      const data = new FormData(form)
-      const name = String(data.get('name')).trim()
-      const slug = slugify(String(data.get('slug') || name))
-      if (!name || !slug) return
-      const originalSlug = String(data.get('originalSlug'))
-      const duplicate = savedContent.projects.some((project) => project.slug === slug && project.slug !== originalSlug)
-      if (duplicate) {
-        const slugField = form.elements.namedItem('slug') as HTMLInputElement | null
-        slugField?.setCustomValidity('That project URL is already in use.')
-        form.reportValidity()
-        slugField?.setCustomValidity('')
-        return
-      }
-      const image = String(data.get('image')).trim()
-      const candidate: PortfolioProject = {
-        slug,
-        name,
-        kind: String(data.get('kind')).trim(),
-        services: String(data.get('services')).trim(),
-        image: imageUrl(image, 1500) ? image : '',
-        descriptor: String(data.get('descriptor')).trim(),
-        challenge: String(data.get('challenge')).trim(),
-        approach: String(data.get('approach')).trim(),
-        solution: String(data.get('solution')).trim(),
-        result: String(data.get('result')).trim(),
-        tags: String(data.get('tags')).split(',').map((tag) => tag.trim()).filter(Boolean),
-        liveUrl: safeExternalUrl(String(data.get('liveUrl'))),
-        demoUrl: safeExternalUrl(String(data.get('demoUrl'))),
-        published: data.get('published') === 'on',
-        featured: savedContent.projects.find((project) => project.slug === originalSlug)?.featured ?? savedContent.projects.length === 0,
-      }
-      const index = savedContent.projects.findIndex((project) => project.slug === originalSlug)
-      if (index >= 0) savedContent.projects[index] = candidate
-      else savedContent.projects.push(candidate)
-      if (!saveContent()) {
-        toast('Browser storage is unavailable. This change could not be saved.')
-        return
-      }
-      document.querySelector<HTMLDialogElement>('#portfolio-dialog')?.close()
-      renderPortfolioAdmin()
-      toast(`${name} saved and publishing to the website.`)
+      void (async () => {
+        const data = new FormData(form)
+        const name = String(data.get('name')).trim()
+        const slug = slugify(String(data.get('slug') || name))
+        if (!name || !slug) return
+        const originalSlug = String(data.get('originalSlug'))
+        const duplicate = savedContent.projects.some((project) => project.slug === slug && project.slug !== originalSlug)
+        if (duplicate) {
+          const slugField = form.elements.namedItem('slug') as HTMLInputElement | null
+          slugField?.setCustomValidity('That project URL is already in use.')
+          form.reportValidity()
+          slugField?.setCustomValidity('')
+          return
+        }
+
+        const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')
+        const coverInput = form.elements.namedItem('coverFile') as HTMLInputElement | null
+        const fallback = String(data.get('imageUrlFallback')).trim()
+        let image = fallback
+        const file = coverInput?.files?.[0]
+
+        if (submit) {
+          submit.disabled = true
+          submit.textContent = file ? 'Uploading screenshot...' : 'Saving project...'
+        }
+        try {
+          if (file) image = await uploadProjectScreenshot(file)
+          if (!image) {
+            toast('Add a project screenshot or image URL before saving.')
+            return
+          }
+          const candidate: PortfolioProject = {
+            slug,
+            name,
+            kind: String(data.get('kind')).trim(),
+            services: String(data.get('services')).trim(),
+            image,
+            descriptor: String(data.get('descriptor')).trim(),
+            challenge: String(data.get('challenge')).trim(),
+            approach: String(data.get('approach')).trim(),
+            solution: String(data.get('solution')).trim(),
+            result: String(data.get('result')).trim(),
+            tags: String(data.get('tags')).split(',').map((tag) => tag.trim()).filter(Boolean),
+            liveUrl: safeExternalUrl(String(data.get('liveUrl'))),
+            demoUrl: safeExternalUrl(String(data.get('demoUrl'))),
+            published: data.get('published') === 'on',
+            featured: savedContent.projects.find((project) => project.slug === originalSlug)?.featured ?? savedContent.projects.length === 0,
+          }
+          const index = savedContent.projects.findIndex((project) => project.slug === originalSlug)
+          if (index >= 0) savedContent.projects[index] = candidate
+          else savedContent.projects.push(candidate)
+          if (!saveContent()) {
+            toast('Browser storage is unavailable. This change could not be saved.')
+            return
+          }
+          document.querySelector<HTMLDialogElement>('#portfolio-dialog')?.close()
+          renderPortfolioAdmin()
+          toast(`${name} saved and publishing to the website.`)
+        } catch (error) {
+          toast(error instanceof Error ? error.message : 'The screenshot could not be uploaded.')
+        } finally {
+          if (submit) {
+            submit.disabled = false
+            submit.textContent = 'Save project'
+          }
+        }
+      })()
       return
     }
 
