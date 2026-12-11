@@ -116,6 +116,7 @@ type SavedContent = { projects: PortfolioProject[]; website: WebsiteContent }
 
 const STORAGE_KEY = 'osedev-content-v1'
 const app = document.querySelector<HTMLDivElement>('#app')
+let portfolioBackendReady = true
 
 const defaultProjects: PortfolioProject[] = [
   {
@@ -299,6 +300,15 @@ function loadContent(): SavedContent {
   }
 }
 
+function saveLocally() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(savedContent))
+    return true
+  } catch {
+    return false
+  }
+}
+
 function saveContent() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(savedContent))
@@ -318,7 +328,9 @@ async function saveRemoteContent() {
   }
   const { error } = await supabase.from('site_content').upsert({
     id: 'default',
-    payload: savedContent,
+    payload: portfolioBackendReady
+      ? { website: savedContent.website }
+      : { website: savedContent.website, projects: savedContent.projects },
     updated_at: new Date().toISOString(),
     updated_by: user.id,
   })
@@ -336,13 +348,105 @@ async function loadRemoteContent() {
     : await supabase.rpc('get_public_content')
   const payload = adminSession ? response.data?.payload : response.data
   if (response.error || !payload || typeof payload !== 'object') return
-  savedContent = hydrateContent(payload)
+  const { data: projectRows, error: projectsError } = await supabase
+    .from('portfolio_projects')
+    .select('*')
+    .order('sort_order', { ascending: true })
+  if (projectsError) {
+    portfolioBackendReady = projectsError.code !== 'PGRST205' && projectsError.code !== '42P01'
+    if (adminSession) toast(`Could not load projects: ${projectsError.message}`)
+    savedContent = hydrateContent(payload)
+  } else {
+    portfolioBackendReady = true
+    const projects: PortfolioProject[] = (projectRows ?? []).map((row) => ({
+      slug: row.slug,
+      name: row.name,
+      kind: row.kind,
+      services: row.services,
+      image: row.image,
+      descriptor: row.descriptor,
+      challenge: row.challenge,
+      approach: row.approach,
+      solution: row.solution,
+      result: row.result,
+      tags: row.tags ?? [],
+      liveUrl: row.live_url,
+      demoUrl: row.demo_url,
+      published: row.published,
+      featured: row.featured,
+    }))
+    savedContent = { ...hydrateContent(payload), projects }
+  }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(savedContent))
   } catch {
     // The remote copy remains authoritative when browser storage is unavailable.
   }
   renderForCurrentRoute()
+}
+
+async function saveProjectRemote(project: PortfolioProject, existingSlug = project.slug) {
+  if (!supabase) throw new Error('Supabase is not configured.')
+  const { data: { user }, error: userError } = await supabase.auth.getUser()
+  if (userError) throw userError
+  if (!user) throw new Error('Your session expired. Sign in again to save projects.')
+  if (!portfolioBackendReady) {
+    const projects = [...savedContent.projects]
+    const index = projects.findIndex((item) => item.slug === existingSlug)
+    if (index >= 0) projects[index] = project
+    else projects.push(project)
+    const { error } = await supabase.from('site_content').upsert({
+      id: 'default',
+      payload: { website: savedContent.website, projects },
+      updated_at: new Date().toISOString(),
+      updated_by: user.id,
+    })
+    if (error) throw error
+    return
+  }
+  const current = savedContent.projects.find((item) => item.slug === existingSlug)
+  const sortOrder = current ? savedContent.projects.indexOf(current) : savedContent.projects.length
+  const { error } = await supabase.from('portfolio_projects').upsert({
+    slug: project.slug,
+    name: project.name,
+    kind: project.kind,
+    services: project.services,
+    image: project.image,
+    descriptor: project.descriptor,
+    challenge: project.challenge,
+    approach: project.approach,
+    solution: project.solution,
+    result: project.result,
+    tags: project.tags,
+    live_url: project.liveUrl,
+    demo_url: project.demoUrl,
+    published: project.published,
+    featured: project.featured,
+    sort_order: sortOrder,
+    updated_at: new Date().toISOString(),
+    updated_by: user.id,
+  })
+  if (error) throw error
+}
+
+async function deleteProjectRemote(slug: string) {
+  if (!supabase) throw new Error('Supabase is not configured.')
+  if (!portfolioBackendReady) {
+    const { data: { user }, error: userError } = await supabase.auth.getUser()
+    if (userError) throw userError
+    if (!user) throw new Error('Your session expired. Sign in again to delete projects.')
+    const projects = savedContent.projects.filter((item) => item.slug !== slug)
+    const { error } = await supabase.from('site_content').upsert({
+      id: 'default',
+      payload: { website: savedContent.website, projects },
+      updated_at: new Date().toISOString(),
+      updated_by: user.id,
+    })
+    if (error) throw error
+    return
+  }
+  const { error } = await supabase.from('portfolio_projects').delete().eq('slug', slug)
+  if (error) throw error
 }
 
 function escapeHtml(value: string) {
@@ -1028,17 +1132,30 @@ if (app) {
     } else if (action?.dataset.toggleProject) {
       const project = savedContent.projects.find((item) => item.slug === action.dataset.toggleProject)
       if (!project) return
-      project.published = !project.published
-      saveContent()
-      renderPortfolioAdmin()
-      toast(project.published ? `${project.name} is published on the website.` : `${project.name} is now a draft.`)
+      const updated = { ...project, published: !project.published }
+      action.setAttribute('aria-disabled', 'true')
+      void saveProjectRemote(updated).then(() => {
+        savedContent.projects = savedContent.projects.map((item) => item.slug === project.slug ? updated : item)
+        saveLocally()
+        renderPortfolioAdmin()
+        toast(updated.published ? `${project.name} is published on the website.` : `${project.name} is now a draft.`)
+      }).catch((error) => {
+        toast(error instanceof Error ? `Could not update project: ${error.message}` : 'Could not update project.')
+        action.removeAttribute('aria-disabled')
+      })
     } else if (action?.dataset.deleteProject) {
       const project = savedContent.projects.find((item) => item.slug === action.dataset.deleteProject)
-      if (!project || !window.confirm(`Delete “${project.name}” from this browser?`)) return
-      savedContent.projects = savedContent.projects.filter((item) => item.slug !== project.slug)
-      saveContent()
-      renderPortfolioAdmin()
-      toast(`${project.name} deleted.`)
+      if (!project || !window.confirm(`Delete “${project.name}” from the portfolio?`)) return
+      action.setAttribute('aria-disabled', 'true')
+      void deleteProjectRemote(project.slug).then(() => {
+        savedContent.projects = savedContent.projects.filter((item) => item.slug !== project.slug)
+        saveLocally()
+        renderPortfolioAdmin()
+        toast(`${project.name} deleted.`)
+      }).catch((error) => {
+        toast(error instanceof Error ? `Could not delete project: ${error.message}` : 'Could not delete project.')
+        action.removeAttribute('aria-disabled')
+      })
     }
   }, true)
 
@@ -1082,7 +1199,10 @@ if (app) {
           submit.textContent = file ? 'Uploading screenshot...' : 'Saving project...'
         }
         try {
-          if (file) image = await uploadProjectScreenshot(file)
+          if (file) {
+            image = await uploadProjectScreenshot(file)
+            if (submit) submit.textContent = 'Saving project...'
+          }
           if (!image) {
             toast('Add a project screenshot or image URL before saving.')
             return
@@ -1104,13 +1224,12 @@ if (app) {
             published: data.get('published') === 'on',
             featured: savedContent.projects.find((project) => project.slug === originalSlug)?.featured ?? savedContent.projects.length === 0,
           }
+          await saveProjectRemote(candidate, originalSlug || slug)
+          if (portfolioBackendReady && originalSlug && originalSlug !== slug) await deleteProjectRemote(originalSlug)
           const index = savedContent.projects.findIndex((project) => project.slug === originalSlug)
           if (index >= 0) savedContent.projects[index] = candidate
           else savedContent.projects.push(candidate)
-          if (!saveContent()) {
-            toast('Browser storage is unavailable. This change could not be saved.')
-            return
-          }
+          if (!saveLocally()) toast('Project saved to the live website, but browser storage is unavailable.')
           document.querySelector<HTMLDialogElement>('#portfolio-dialog')?.close()
           renderPortfolioAdmin()
           toast(`${name} saved and publishing to the website.`)
